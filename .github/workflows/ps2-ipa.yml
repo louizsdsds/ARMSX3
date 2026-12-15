@@ -76,8 +76,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      # The runner image carries several Xcodes; ARMSX3 wants the newest.
+      # On other images, use their newest Xcode. macos-26 keeps its default, which the dependency cache was built with.
       - name: Pick the newest Xcode
+        if: ${{ (inputs.runner || 'macos-26') != 'macos-26' }}
         run: |
           XCODE="$(ls -d /Applications/Xcode*.app | sort -V | tail -n1)"
           sudo xcode-select -s "$XCODE"
