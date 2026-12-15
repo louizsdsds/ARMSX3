@@ -5,6 +5,7 @@
 #   1. Fork https://github.com/ARMSX2/ARMSX3 on GitHub.
 #   2. Copy the ARMSX3-PS2 folder into the fork as ps2-kit/, and this file to .github/workflows/ps2-ipa.yml.
 #   3. In the fork: Actions › "ARMSX3 + PS2 IPA" › Run workflow.
+# Retry note: started again by hand when GitHub had no free Mac.
 # The first run builds LLVM for iOS, which is long; if the job stops at its time limit, run the workflow again
 # and it carries on from the cache. The IPA is attached to the finished run as "armsx3-ps2-ios".
 
