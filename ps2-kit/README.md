@@ -29,7 +29,7 @@ O Xcode só roda em macOS e não pode ir dentro do app. Mas o GitHub empresta Ma
 3. Abra a aba **Actions**, escolha **ARMSX3 + PS2 IPA** e toque em **Run workflow**.
 4. Quando terminar, baixe o arquivo **armsx3-ps2-ios** na página da execução e instale o IPA com AltStore ou SideStore.
 
-A primeira execução compila o LLVM para iOS e pode passar do limite de 6 horas. Se isso acontecer, rode de novo: ela continua de onde parou. As próximas levam bem menos tempo. O Mac usado é o `macos-26`. Para trocar, informe outro nome (por exemplo `xcode-27` ou `macos-15`) no campo **runner** ao rodar.
+A primeira execução compila o LLVM para iOS e pode passar do limite de 6 horas. Se isso acontecer, rode de novo: ela continua de onde parou. As próximas levam bem menos tempo. O Mac usado é o `macos-15`, com o Xcode mais novo que ele tiver. Para trocar, informe outro nome (por exemplo `macos-26` ou `xcode-27`) no campo **runner** ao rodar.
 
 ## Passo a passo (com Mac)
 
