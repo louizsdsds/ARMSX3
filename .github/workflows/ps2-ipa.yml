@@ -42,7 +42,7 @@ jobs:
         run: |
           cmake -S ios/ps2/tests -B build-ps2-tests -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DPLAY_SOURCE_DIR="$PWD/ios/ps2/Play"
-          cmake --build build-ps2-tests
+          cmake --build build-ps2-tests --target ps2_core_test
       - name: Run the test
         run: |
           mkdir -p /tmp/ps2 && cd /tmp/ps2

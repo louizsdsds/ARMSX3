@@ -24,10 +24,10 @@ index fca4a0f..e4288cc 100644
  	emscripten::val m_wasmModule;
  #endif
 diff --git a/src/MemoryFunction.cpp b/src/MemoryFunction.cpp
-index 73a3dab..896fb33 100644
+index 73a3dab..e24b705 100644
 --- a/src/MemoryFunction.cpp
 +++ b/src/MemoryFunction.cpp
-@@ -8,6 +8,16 @@
+@@ -8,6 +8,17 @@
  
  // clang-format off
  
@@ -36,22 +36,23 @@ index 73a3dab..896fb33 100644
 +//address that maps the same bytes writable (it may equal the executable address on hosts with RWX pages).
 +//Returning nullptr makes CodeGen fall back to its own allocation method.
 +//Free returns false if the block did not come from the allocator.
-+extern "C" void* codegen_external_jit_alloc(size_t size, void** writeAlias);
-+extern "C" bool codegen_external_jit_free(void* code, size_t size);
-+extern "C" void* codegen_external_jit_writable(void* code);
++//Weak, so programs that link CodeGen without a host allocator (CodeGen's own tests) still link and use the fallback.
++extern "C" __attribute__((weak)) void* codegen_external_jit_alloc(size_t size, void** writeAlias);
++extern "C" __attribute__((weak)) bool codegen_external_jit_free(void* code, size_t size);
++extern "C" __attribute__((weak)) void* codegen_external_jit_writable(void* code);
 +#endif
 +
  #define BLOCK_ALIGN 0x10
  
  #ifdef _WIN32
-@@ -90,6 +100,22 @@ CMemoryFunction::CMemoryFunction()
+@@ -90,6 +101,22 @@ CMemoryFunction::CMemoryFunction()
  CMemoryFunction::CMemoryFunction(const void* code, size_t size)
  : m_code(nullptr)
  {
 +#if defined(CODEGEN_EXTERNAL_JIT_ALLOCATOR)
 +	{
 +		void* writeAlias = nullptr;
-+		void* externalCode = codegen_external_jit_alloc(size, &writeAlias);
++		void* externalCode = (codegen_external_jit_alloc != nullptr) ? codegen_external_jit_alloc(size, &writeAlias) : nullptr;
 +		if(externalCode != nullptr)
 +		{
 +			memcpy(writeAlias, code, size);
@@ -67,7 +68,7 @@ index 73a3dab..896fb33 100644
  #if defined(MEMFUNC_USE_WIN32)
  	m_size = size;
  	m_code = framework_aligned_alloc(size, BLOCK_ALIGN);
-@@ -157,6 +183,16 @@ void CMemoryFunction::ClearCache()
+@@ -157,6 +184,16 @@ void CMemoryFunction::ClearCache()
  
  void CMemoryFunction::Reset()
  {
@@ -84,7 +85,7 @@ index 73a3dab..896fb33 100644
  	if(m_code != nullptr)
  	{
  #if defined(MEMFUNC_USE_WIN32)
-@@ -186,6 +222,9 @@ CMemoryFunction& CMemoryFunction::operator =(CMemoryFunction&& rhs)
+@@ -186,6 +223,9 @@ CMemoryFunction& CMemoryFunction::operator =(CMemoryFunction&& rhs)
  	Reset();
  	std::swap(m_code, rhs.m_code);
  	std::swap(m_size, rhs.m_size);
@@ -94,7 +95,7 @@ index 73a3dab..896fb33 100644
  #if defined(MEMFUNC_USE_WASM)
  	std::swap(m_wasmModule, rhs.m_wasmModule);
  #endif
-@@ -204,6 +243,17 @@ void* CMemoryFunction::GetCode() const
+@@ -204,6 +244,17 @@ void* CMemoryFunction::GetCode() const
  	return m_code;
  }
  
@@ -112,7 +113,7 @@ index 73a3dab..896fb33 100644
  size_t CMemoryFunction::GetSize() const
  {
  	return m_size;
-@@ -211,6 +261,10 @@ size_t CMemoryFunction::GetSize() const
+@@ -211,6 +262,10 @@ size_t CMemoryFunction::GetSize() const
  
  void CMemoryFunction::BeginModify()
  {
@@ -123,7 +124,7 @@ index 73a3dab..896fb33 100644
  #if defined(MEMFUNC_USE_MACHVM) && defined(MEMFUNC_MACHVM_STRICT_PROTECTION)
  	kern_return_t result = vm_protect(mach_task_self(), reinterpret_cast<vm_address_t>(m_code), m_size, 0, VM_PROT_READ | VM_PROT_WRITE);
  	assert(result == 0);
-@@ -221,6 +275,13 @@ void CMemoryFunction::BeginModify()
+@@ -221,6 +276,13 @@ void CMemoryFunction::BeginModify()
  
  void CMemoryFunction::EndModify()
  {
