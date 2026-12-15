@@ -1,12 +1,8 @@
 name: Generate Translation Template
 
+# This fork builds with ps2-ipa.yml; the upstream builds run only when started by hand.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - master
-    paths:
-      - 'rpcs3/**'
 
 jobs:
   Generate_Translation_Template:

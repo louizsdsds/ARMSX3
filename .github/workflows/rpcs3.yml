@@ -3,11 +3,8 @@ name: Build RPCS3
 defaults:
   run:
     shell: bash
+# This fork builds with ps2-ipa.yml; the upstream builds run only when started by hand.
 on:
-  push:
-    branches:
-      - master # Only trigger push event on 'master' branch
-  pull_request:
   workflow_dispatch:
 
 concurrency:

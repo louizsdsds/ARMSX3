@@ -2,19 +2,8 @@
 # The inherited RPCS3 workflow (rpcs3.yml) is left alone so upstream syncs stay clean.
 name: ARMSX3
 
+# This fork builds with ps2-ipa.yml; the upstream builds run only when started by hand.
 on:
-  push:
-    branches:
-      - master
-    paths-ignore:
-      - '**/*.md'
-      - 'LICENSE*'
-      - '.gitignore'
-  pull_request:
-    paths-ignore:
-      - '**/*.md'
-      - 'LICENSE*'
-      - '.gitignore'
   workflow_dispatch:
 
 concurrency:

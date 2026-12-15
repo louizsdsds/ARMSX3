@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Builds ARMSX3 with PS2 games (Play!) into an IPA on GitHub's Macs, so no Mac of your own is needed.
+#
+# Setup, once:
+#   1. Fork https://github.com/ARMSX2/ARMSX3 on GitHub.
+#   2. Copy the ARMSX3-PS2 folder into the fork as ps2-kit/, and this file to .github/workflows/ps2-ipa.yml.
+#   3. In the fork: Actions › "ARMSX3 + PS2 IPA" › Run workflow.
+# The first run builds LLVM for iOS, which is long; if the dependencies job stops at its time limit, run the
+# workflow again and it carries on from the cache. The IPA is attached to the finished run as "armsx3-ps2-ios".
+
+name: ARMSX3 + PS2 IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "GitHub macOS runner (needs an Xcode recent enough for ARMSX3)"
+        default: "macos-26"
+  push:
+    paths:
+      - "ps2-kit/**"
+      - ".github/workflows/ps2-ipa.yml"
+
+concurrency:
+  group: ps2-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The PS2 core's own test on Linux: Play! plus the glue, headless, with a real dual-mapped JIT.
+  ps2-core-test:
+    name: PS2 core test (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build clang libbz2-dev zlib1g-dev python3-pip && pip install --break-system-packages pycdlib
+      - name: Fetch and patch Play!
+        run: |
+          bash ps2-kit/install.sh .
+      - name: Build the test
+        run: |
+          cmake -S ios/ps2/tests -B build-ps2-tests -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DPLAY_SOURCE_DIR="$PWD/ios/ps2/Play"
+          cmake --build build-ps2-tests
+      - name: Run the test
+        run: |
+          mkdir -p /tmp/ps2 && cd /tmp/ps2
+          python3 - <<'EOF'
+          import io, pycdlib
+          def make(path, files):
+              iso = pycdlib.PyCdlib(); iso.new(interchange_level=1)
+              for name, data in files: iso.add_fp(io.BytesIO(data), len(data), '/' + name + ';1')
+              iso.write(path); iso.close()
+          make('ps2.iso', [('SYSTEM.CNF', b"BOOT2 = cdrom0:\\SLUS_200.62;1\r\nVER = 1.00\r\n"), ('SLUS_200.62', b'\0' * 2048)])
+          make('other.iso', [('README.TXT', b'hello')])
+          EOF
+          "$GITHUB_WORKSPACE/build-ps2-tests/ps2_core_test" /tmp/ps2 /tmp/ps2/ps2.iso /tmp/ps2/other.iso
+
+  ios-deps:
+    name: iOS dependencies
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install tools
+        run: |
+          brew install cmake ninja ccache coreutils
+          rustup target add aarch64-apple-ios
+      - name: Fetch the LLVM sources
+        run: bash ios/scripts/bootstrap-submodules.sh --with-llvm
+      # ARMSX3's own action: restores LLVM, FFmpeg, librashader, MoltenVK and the JIT enabler, building what is missing.
+      - uses: ./.github/actions/ios-deps
+        with:
+          build: 'true'
+
+  ios:
+    name: IPA
+    needs: [ios-deps, ps2-core-test]
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 360
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 3G
+      CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,time_macros,pch_defines
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+      CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install tools
+        run: |
+          brew install cmake ninja xcodegen ccache
+          rustup target add aarch64-apple-ios
+      - name: Fetch the submodules
+        run: bash ios/scripts/bootstrap-submodules.sh --with-llvm
+      - uses: ./.github/actions/ios-deps
+
+      - name: Add the PS2 side
+        run: bash ps2-kit/install.sh .
+
+      - name: Restore ccache
+        id: ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-ios-ps2-${{ github.run_id }}
+          restore-keys: ccache-ios-ps2-
+
+      - name: Build the PS3 core
+        run: |
+          bash ios/configure.sh ios-llvm
+          cmake --build ios/build/ios-llvm --target rpcs3_emu armsx3_bridge armsx3_ios_render -- -j "$(sysctl -n hw.ncpu)"
+          bash ios/scripts/collect-ios-archives.sh ios-llvm
+
+      - name: Build the PS2 core
+        run: bash ios/scripts/build-ps2-core-ios.sh
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+      - name: Build the unsigned IPA
+        run: SIGN=0 bash ios/scripts/build-ios-ipa.sh
+
+      - name: Show the compiler errors
+        if: failure()
+        run: |
+          grep -n "error:" ios/build/ipa/xcodebuild-Release.log | head -40 | cut -c1-400 || true
+          cat ios/build/ps2/shared-symbols.txt 2>/dev/null | head -40 || true
+
+      - name: Upload the IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: armsx3-ps2-ios
+          path: ios/build/ipa/ARMSX3-Release-ios-llvm-unsigned.ipa
+          if-no-files-found: error

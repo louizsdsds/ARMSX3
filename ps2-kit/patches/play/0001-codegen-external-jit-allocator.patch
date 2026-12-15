@@ -1,0 +1,139 @@
+diff --git a/include/MemoryFunction.h b/include/MemoryFunction.h
+index fca4a0f..e4288cc 100644
+--- a/include/MemoryFunction.h
++++ b/include/MemoryFunction.h
+@@ -24,6 +24,9 @@ public:
+ 	void operator()(void*);
+ 
+ 	void* GetCode() const;
++	//Address to write through when patching code that already exists (block linking).
++	//Same as GetCode() unless the code lives in a JIT region with a separate writable alias.
++	void* GetWritableCode() const;
+ 	size_t GetSize() const;
+ 
+ 	void BeginModify();
+@@ -37,6 +40,10 @@ private:
+ 
+ 	void* m_code;
+ 	size_t m_size;
++#if defined(CODEGEN_EXTERNAL_JIT_ALLOCATOR)
++	//The code came from the host's JIT allocator (see MemoryFunction.cpp) and is never re-protected.
++	bool m_external = false;
++#endif
+ #if defined(__EMSCRIPTEN__)
+ 	emscripten::val m_wasmModule;
+ #endif
+diff --git a/src/MemoryFunction.cpp b/src/MemoryFunction.cpp
+index 73a3dab..896fb33 100644
+--- a/src/MemoryFunction.cpp
++++ b/src/MemoryFunction.cpp
+@@ -8,6 +8,16 @@
+ 
+ // clang-format off
+ 
++#if defined(CODEGEN_EXTERNAL_JIT_ALLOCATOR)
++//Supplied by the host application. Allocate returns the executable address and fills writeAlias with an
++//address that maps the same bytes writable (it may equal the executable address on hosts with RWX pages).
++//Returning nullptr makes CodeGen fall back to its own allocation method.
++//Free returns false if the block did not come from the allocator.
++extern "C" void* codegen_external_jit_alloc(size_t size, void** writeAlias);
++extern "C" bool codegen_external_jit_free(void* code, size_t size);
++extern "C" void* codegen_external_jit_writable(void* code);
++#endif
++
+ #define BLOCK_ALIGN 0x10
+ 
+ #ifdef _WIN32
+@@ -90,6 +100,22 @@ CMemoryFunction::CMemoryFunction()
+ CMemoryFunction::CMemoryFunction(const void* code, size_t size)
+ : m_code(nullptr)
+ {
++#if defined(CODEGEN_EXTERNAL_JIT_ALLOCATOR)
++	{
++		void* writeAlias = nullptr;
++		void* externalCode = codegen_external_jit_alloc(size, &writeAlias);
++		if(externalCode != nullptr)
++		{
++			memcpy(writeAlias, code, size);
++			m_code = externalCode;
++			m_size = size;
++			m_external = true;
++			ClearCache();
++			assert((reinterpret_cast<uintptr_t>(m_code) & (BLOCK_ALIGN - 1)) == 0);
++			return;
++		}
++	}
++#endif
+ #if defined(MEMFUNC_USE_WIN32)
+ 	m_size = size;
+ 	m_code = framework_aligned_alloc(size, BLOCK_ALIGN);
+@@ -157,6 +183,16 @@ void CMemoryFunction::ClearCache()
+ 
+ void CMemoryFunction::Reset()
+ {
++#if defined(CODEGEN_EXTERNAL_JIT_ALLOCATOR)
++	if(m_external)
++	{
++		codegen_external_jit_free(m_code, m_size);
++		m_code = nullptr;
++		m_size = 0;
++		m_external = false;
++		return;
++	}
++#endif
+ 	if(m_code != nullptr)
+ 	{
+ #if defined(MEMFUNC_USE_WIN32)
+@@ -186,6 +222,9 @@ CMemoryFunction& CMemoryFunction::operator =(CMemoryFunction&& rhs)
+ 	Reset();
+ 	std::swap(m_code, rhs.m_code);
+ 	std::swap(m_size, rhs.m_size);
++#if defined(CODEGEN_EXTERNAL_JIT_ALLOCATOR)
++	std::swap(m_external, rhs.m_external);
++#endif
+ #if defined(MEMFUNC_USE_WASM)
+ 	std::swap(m_wasmModule, rhs.m_wasmModule);
+ #endif
+@@ -204,6 +243,17 @@ void* CMemoryFunction::GetCode() const
+ 	return m_code;
+ }
+ 
++void* CMemoryFunction::GetWritableCode() const
++{
++#if defined(CODEGEN_EXTERNAL_JIT_ALLOCATOR)
++	if(m_external)
++	{
++		return codegen_external_jit_writable(m_code);
++	}
++#endif
++	return m_code;
++}
++
+ size_t CMemoryFunction::GetSize() const
+ {
+ 	return m_size;
+@@ -211,6 +261,10 @@ size_t CMemoryFunction::GetSize() const
+ 
+ void CMemoryFunction::BeginModify()
+ {
++#if defined(CODEGEN_EXTERNAL_JIT_ALLOCATOR)
++	//External code is written through its alias; re-protecting the executable pages is not allowed.
++	if(m_external) return;
++#endif
+ #if defined(MEMFUNC_USE_MACHVM) && defined(MEMFUNC_MACHVM_STRICT_PROTECTION)
+ 	kern_return_t result = vm_protect(mach_task_self(), reinterpret_cast<vm_address_t>(m_code), m_size, 0, VM_PROT_READ | VM_PROT_WRITE);
+ 	assert(result == 0);
+@@ -221,6 +275,13 @@ void CMemoryFunction::BeginModify()
+ 
+ void CMemoryFunction::EndModify()
+ {
++#if defined(CODEGEN_EXTERNAL_JIT_ALLOCATOR)
++	if(m_external)
++	{
++		ClearCache();
++		return;
++	}
++#endif
+ #if defined(MEMFUNC_USE_MACHVM) && defined(MEMFUNC_MACHVM_STRICT_PROTECTION)
+ 	kern_return_t result = vm_protect(mach_task_self(), reinterpret_cast<vm_address_t>(m_code), m_size, 0, VM_PROT_READ | VM_PROT_EXECUTE);
+ 	assert(result == 0);

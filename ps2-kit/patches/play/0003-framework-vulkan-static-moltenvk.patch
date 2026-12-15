@@ -1,0 +1,29 @@
+diff --git a/src/vulkan/Loader.cpp b/src/vulkan/Loader.cpp
+index c4c31f3..7392ce9 100644
+--- a/src/vulkan/Loader.cpp
++++ b/src/vulkan/Loader.cpp
+@@ -72,6 +72,24 @@ void CLoader::LoadLibrary()
+ #else
+ 	assert(m_vulkanDl == nullptr);
+ 	
++#if defined(FRAMEWORK_VULKAN_STATIC_MOLTENVK)
++	//MoltenVK is linked statically into the host app (ARMSX3), so its entry points are in the executable itself.
++	m_vulkanDl = dlopen(nullptr, RTLD_NOW);
++	if(m_vulkanDl && !dlsym(m_vulkanDl, "vkGetInstanceProcAddr"))
++	{
++		dlclose(m_vulkanDl);
++		m_vulkanDl = nullptr;
++	}
++	if(m_vulkanDl)
++	{
++		vkCreateInstance                       = reinterpret_cast<PFN_vkCreateInstance>(GetLibraryProcAddr("vkCreateInstance"));
++		vkGetInstanceProcAddr                  = reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetLibraryProcAddr("vkGetInstanceProcAddr"));
++		vkEnumerateInstanceLayerProperties     = reinterpret_cast<PFN_vkEnumerateInstanceLayerProperties>(GetLibraryProcAddr("vkEnumerateInstanceLayerProperties"));
++		vkEnumerateInstanceExtensionProperties = reinterpret_cast<PFN_vkEnumerateInstanceExtensionProperties>(GetLibraryProcAddr("vkEnumerateInstanceExtensionProperties"));
++		return;
++	}
++#endif
++
+ 	std::vector<const char*> libPaths;
+ #ifdef __APPLE__
+ 	libPaths.push_back("@executable_path/../Resources/libMoltenVK.dylib");
